@@ -2,7 +2,41 @@
 import { useEffect, useRef, useState } from "react";
 import "./App.css";
 
-const API_URL = "http://127.0.0.1:5000/api/predict";
+const API_BASE =
+  import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
+
+const API_URL = API_BASE.endsWith("/api/predict-all")
+  ? API_BASE
+  : `${API_BASE.replace(/\/$/, "")}/api/predict-all`;
+
+const MODEL_ORDER = ["logistic", "random_forest", "hybrid"];
+
+const MODEL_META = {
+  logistic: {
+    name: "Logistic Regression",
+    short: "Logistic Regression",
+    accuracy: "86.89%",
+  },
+  random_forest: {
+    name: "Random Forest",
+    short: "Random Forest",
+    accuracy: "88.52%",
+  },
+  hybrid: {
+    name: "Hybrid MI + RFE + Ensemble",
+    short: "Hybrid Ensemble",
+    accuracy: "88.52%",
+  },
+};
+
+const analysisSteps = [
+  "Validating patient inputs",
+  "Preprocessing & imputing values",
+  "Ranking features with Mutual Information",
+  "Refining features with RFE",
+  "Ensemble soft voting across 3 models",
+  "Generating risk assessment",
+];
 
 const initialForm = {
   age: 55,
@@ -23,18 +57,19 @@ const initialForm = {
 const presets = [
   {
     id: "low",
-    label: "Low-risk example",
+    label: "Known case: No disease",
+    actual: 0,
     data: {
-      age: 39,
-      sex: 0,
+      age: 34,
+      sex: 1,
       cp: 1,
-      trestbps: 110,
-      chol: 180,
+      trestbps: 118,
+      chol: 182,
       fbs: 0,
-      restecg: 0,
-      thalach: 175,
+      restecg: 2,
+      thalach: 174,
       exang: 0,
-      oldpeak: 0.2,
+      oldpeak: 0.0,
       slope: 1,
       ca: 0,
       thal: 3,
@@ -42,40 +77,42 @@ const presets = [
   },
   {
     id: "borderline",
-    label: "Borderline example",
+    label: "Known case: Borderline",
+    actual: 1,
     data: {
-      age: 54,
+      age: 58,
       sex: 1,
-      cp: 4,
+      cp: 3,
       trestbps: 132,
-      chol: 248,
+      chol: 224,
       fbs: 0,
-      restecg: 1,
-      thalach: 150,
+      restecg: 2,
+      thalach: 173,
       exang: 0,
-      oldpeak: 1.6,
-      slope: 2,
-      ca: 1,
-      thal: 3,
+      oldpeak: 3.2,
+      slope: 1,
+      ca: 2,
+      thal: 7,
     },
   },
   {
     id: "high",
-    label: "High-risk example",
+    label: "Known case: High risk",
+    actual: 1,
     data: {
-      age: 67,
+      age: 59,
       sex: 1,
       cp: 4,
-      trestbps: 160,
-      chol: 320,
+      trestbps: 164,
+      chol: 176,
       fbs: 1,
       restecg: 2,
-      thalach: 105,
-      exang: 1,
-      oldpeak: 3.5,
-      slope: 3,
+      thalach: 90,
+      exang: 0,
+      oldpeak: 1.0,
+      slope: 2,
       ca: 2,
-      thal: 7,
+      thal: 6,
     },
   },
 ];
@@ -416,12 +453,18 @@ function App() {
   const [formData, setFormData] = useState(initialForm);
   const [activePreset, setActivePreset] = useState(null);
   const [submittedData, setSubmittedData] = useState(null);
-  const [result, setResult] = useState(null);
+  const [submittedTruth, setSubmittedTruth] = useState(null);
+  const [results, setResults] = useState(null);
+  const [selectedModel, setSelectedModel] = useState("hybrid");
   const [loading, setLoading] = useState(false);
+  const [loadingStep, setLoadingStep] = useState(0);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [lightbox, setLightbox] = useState(null);
   const [activeSection, setActiveSection] = useState("home");
   const resultRef = useRef(null);
+
+  const result = results ? results[selectedModel] : null;
 
   useEffect(() => {
     const sections = ["home", "about", "performance", "prediction"]
@@ -482,6 +525,19 @@ function App() {
     return undefined;
   }, [result]);
 
+  useEffect(() => {
+    if (!lightbox) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setLightbox(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [lightbox]);
+
   const handleChange = (event) => {
     const { name, value } = event.target;
 
@@ -495,18 +551,17 @@ function App() {
   const applyPreset = (preset) => {
     setFormData(preset.data);
     setActivePreset(preset.id);
-    setResult(null);
+    setResults(null);
+    setSelectedModel("hybrid");
     setSubmittedData(null);
+    setSubmittedTruth(null);
+    setLoadingStep(0);
     setError("");
     setCopied(false);
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-
-    setLoading(true);
-    setError("");
-    setResult(null);
 
     const hasEmptyValue = Object.values(formData).some(
       (value) =>
@@ -515,30 +570,55 @@ function App() {
 
     if (hasEmptyValue) {
       setError("Please fill in all 13 fields before submitting.");
-      setLoading(false);
       return;
     }
 
+    setLoading(true);
+    setLoadingStep(0);
+    setError("");
+    setResults(null);
+    setCopied(false);
+
+    const stepTimer = setInterval(() => {
+      setLoadingStep((previous) =>
+        Math.min(previous + 1, analysisSteps.length - 1)
+      );
+    }, 260);
+
     try {
-      const response = await fetch(API_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(formData),
+      const minimumDelay = new Promise((resolve) => {
+        setTimeout(resolve, 1500);
       });
+
+      const [response] = await Promise.all([
+        fetch(API_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(formData),
+        }),
+        minimumDelay,
+      ]);
 
       const data = await response.json();
 
-      if (!response.ok || data.status === "error") {
+      if (!response.ok || data.status === "error" || !data.results) {
         throw new Error(
           data.error || data.message || "Prediction request failed."
         );
       }
 
+      const activePresetData = presets.find(
+        (preset) => preset.id === activePreset
+      );
+
       setSubmittedData({ ...formData });
-      setResult(data);
-      setCopied(false);
+      setSubmittedTruth(
+        activePresetData ? activePresetData.actual : null
+      );
+      setResults(data.results);
+      setSelectedModel("hybrid");
     } catch (err) {
       setError(
         err.message.includes("Failed to fetch")
@@ -546,6 +626,7 @@ function App() {
           : err.message
       );
     } finally {
+      clearInterval(stepTimer);
       setLoading(false);
     }
   };
@@ -554,7 +635,10 @@ function App() {
     setFormData(initialForm);
     setActivePreset(null);
     setSubmittedData(null);
-    setResult(null);
+    setSubmittedTruth(null);
+    setResults(null);
+    setSelectedModel("hybrid");
+    setLoadingStep(0);
     setError("");
     setCopied(false);
   };
@@ -563,7 +647,8 @@ function App() {
     if (!result) return;
     const percent = Number(result.estimated_probability) * 100;
     const risk = getRiskInfo(percent);
-    const summary = `CardioPredict result: ${result.result} (${percent.toFixed(2)}% estimated probability, ${risk.category}). Educational machine-learning estimate only.`;
+    const modelName = result.model_name || MODEL_META[selectedModel]?.name;
+    const summary = `CardioPredict result (${modelName}): ${result.result} (${percent.toFixed(2)}% estimated probability, ${risk.category}). Educational machine-learning estimate only.`;
 
     try {
       await navigator.clipboard.writeText(summary);
@@ -945,11 +1030,19 @@ function App() {
                 >
                   <h3>{graph.title}</h3>
                   <p>{graph.description}</p>
-                  <img
-                    src={graph.image}
-                    alt={graph.title}
-                    loading="lazy"
-                  />
+                  <button
+                    type="button"
+                    className="graph-image-button"
+                    onClick={() => setLightbox(graph)}
+                    aria-label={`Enlarge ${graph.title}`}
+                  >
+                    <img
+                      src={graph.image}
+                      alt={graph.title}
+                      loading="lazy"
+                    />
+                    <span className="graph-zoom-hint">Click to enlarge</span>
+                  </button>
                 </article>
               ))}
             </div>
@@ -993,7 +1086,7 @@ function App() {
 
               <div className="preset-row">
                 <span className="preset-label">
-                  Quick demo presets
+                  Real dataset cases · click to fill the form
                 </span>
                 <div className="preset-buttons">
                   {presets.map((preset) => (
@@ -1100,13 +1193,41 @@ function App() {
 
               {loading && (
                 <div className="loading-result">
-                  <div className="loader"></div>
-                  <p>Analyzing patient parameters...</p>
+                  <div className="analysis-heading">
+                    <div className="loader mini"></div>
+                    <p>Analyzing patient parameters...</p>
+                  </div>
+                  <ol className="analysis-steps">
+                    {analysisSteps.map((step, index) => (
+                      <li
+                        key={step}
+                        className={
+                          index < loadingStep
+                            ? "done"
+                            : index === loadingStep
+                              ? "current"
+                              : ""
+                        }
+                      >
+                        <span className="step-marker">
+                          {index < loadingStep ? "✓" : index + 1}
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
                 </div>
               )}
 
               {result && (
                 <div className="prediction-result">
+                  <div className="result-model-row">
+                    <span className="result-model-tag">
+                      {result.model_name ||
+                        MODEL_META[selectedModel]?.name}
+                    </span>
+                  </div>
+
                   <span
                     className={`result-status ${
                       Number(result.prediction) === 1
@@ -1120,6 +1241,28 @@ function App() {
                   </span>
 
                   <h4>{result.result}</h4>
+
+                  {submittedTruth !== null && (
+                    <div
+                      className={`truth-banner ${
+                        Number(result.prediction) === submittedTruth
+                          ? "match"
+                          : "miss"
+                      }`}
+                    >
+                      <span>Known dataset outcome</span>
+                      <strong>
+                        {submittedTruth === 1
+                          ? "Heart disease present"
+                          : "No heart disease"}
+                      </strong>
+                      <small>
+                        {Number(result.prediction) === submittedTruth
+                          ? "✓ This model matches the known outcome"
+                          : "✗ This model differs from the known outcome"}
+                      </small>
+                    </div>
+                  )}
 
                   <RiskGauge
                     probability={result.estimated_probability}
@@ -1190,6 +1333,128 @@ function App() {
               </div>
             </aside>
           </div>
+
+          {/* LIVE MODEL COMPARISON */}
+          {results && (
+            <div className="model-compare">
+              <div className="model-compare-heading">
+                <div>
+                  <span className="section-label">
+                    LIVE MODEL COMPARISON
+                  </span>
+                  <h3>Same patient, three models</h3>
+                  <p>
+                    Click a card to inspect that model's detailed
+                    result in the panel above.
+                  </p>
+                </div>
+
+                {submittedTruth !== null && (
+                  <span className="truth-pill">
+                    Known outcome:{" "}
+                    {submittedTruth === 1
+                      ? "Heart disease present"
+                      : "No heart disease"}
+                  </span>
+                )}
+              </div>
+
+              <div className="model-compare-grid">
+                {MODEL_ORDER.map((key) => {
+                  const modelResult = results[key];
+                  if (!modelResult) return null;
+
+                  const percent = Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      Number(modelResult.estimated_probability) * 100
+                    )
+                  );
+                  const risk = getRiskInfo(percent);
+                  const matches =
+                    submittedTruth === null
+                      ? null
+                      : Number(modelResult.prediction) ===
+                        submittedTruth;
+
+                  return (
+                    <button
+                      type="button"
+                      key={key}
+                      className={`model-card model-card-${key} ${
+                        selectedModel === key ? "selected" : ""
+                      }`}
+                      onClick={() => setSelectedModel(key)}
+                    >
+                      <div className="model-card-head">
+                        <div>
+                          <strong>{MODEL_META[key].short}</strong>
+                          <small>
+                            Test accuracy {MODEL_META[key].accuracy}
+                          </small>
+                        </div>
+                        {key === "hybrid" && (
+                          <span className="proposed-tag">Proposed</span>
+                        )}
+                      </div>
+
+                      <div className="model-card-value-row">
+                        <span
+                          className={`model-card-percent risk-${risk.key}`}
+                        >
+                          {percent.toFixed(1)}%
+                        </span>
+                        <span
+                          className={`model-card-pred ${
+                            Number(modelResult.prediction) === 1
+                              ? "pos"
+                              : "neg"
+                          }`}
+                        >
+                          {Number(modelResult.prediction) === 1
+                            ? "Higher likelihood"
+                            : "Lower likelihood"}
+                        </span>
+                      </div>
+
+                      <div className="model-card-track">
+                        <div
+                          className={`model-card-fill risk-${risk.key}`}
+                          style={{ width: `${percent}%` }}
+                        ></div>
+                      </div>
+
+                      <p className="model-card-result">
+                        {modelResult.result}
+                      </p>
+
+                      <div className="model-card-foot">
+                        <span>{risk.category}</span>
+                        {matches !== null && (
+                          <span
+                            className={`truth-match ${
+                              matches ? "match" : "miss"
+                            }`}
+                          >
+                            {matches
+                              ? "✓ Matches truth"
+                              : "✗ Misses truth"}
+                          </span>
+                        )}
+                      </div>
+
+                      <span className="view-detail">
+                        {selectedModel === key
+                          ? "● Viewing details above"
+                          : "Click to view details"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* FUTURE WORK */}
@@ -1258,6 +1523,34 @@ function App() {
           It is not a substitute for professional medical advice.
         </small>
       </footer>
+
+      {/* GRAPH LIGHTBOX */}
+      {lightbox && (
+        <div
+          className="lightbox-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.title}
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            className="lightbox-content"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="lightbox-close"
+              onClick={() => setLightbox(null)}
+              aria-label="Close enlarged graph"
+            >
+              ×
+            </button>
+            <h3>{lightbox.title}</h3>
+            <p>{lightbox.description}</p>
+            <img src={lightbox.image} alt={lightbox.title} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

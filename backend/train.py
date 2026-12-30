@@ -5,6 +5,7 @@
 # ============================================
 
 from pathlib import Path
+from functools import partial
 import json
 
 import joblib
@@ -46,6 +47,12 @@ ARTIFACT_DIR = BASE_DIR / "artifacts"
 ARTIFACT_DIR.mkdir(exist_ok=True)
 
 MODEL_PATH = ARTIFACT_DIR / "heart_model.joblib"
+
+MODEL_PATHS = {
+    "Logistic Regression": ARTIFACT_DIR / "logistic_model.joblib",
+    "Random Forest": ARTIFACT_DIR / "random_forest_model.joblib",
+    "Hybrid MI + RFE + Ensemble": MODEL_PATH,
+}
 
 METRICS_PATH = ARTIFACT_DIR / "metrics.json"
 
@@ -126,7 +133,7 @@ def create_hybrid_model(number_of_features):
     rfe_k = min(7, mi_k)
 
     mi_selector = SelectKBest(
-        score_func=mutual_info_classif,
+        score_func=partial(mutual_info_classif, random_state=2),
         k=mi_k
     )
 
@@ -733,8 +740,17 @@ def main():
 
 
         # ====================================
-        # 15. SAVE HYBRID MODEL
+        # 15. SAVE FITTED MODEL
         # ====================================
+
+        if name in MODEL_PATHS:
+
+            joblib.dump(
+                fitted_model,
+                MODEL_PATHS[name]
+            )
+
+            print("\nSaved model:", MODEL_PATHS[name].name)
 
         if name == "Hybrid MI + RFE + Ensemble":
 
@@ -776,17 +792,7 @@ def main():
 
 
     # ========================================
-    # 18. SAVE TRAINED MODEL
-    # ========================================
-
-    joblib.dump(
-        final_hybrid_model,
-        MODEL_PATH
-    )
-
-
-    # ========================================
-    # 19. SAVE EVALUATION METRICS
+    # 18. SAVE EVALUATION METRICS
     # ========================================
 
     with open(
