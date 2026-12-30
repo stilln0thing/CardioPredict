@@ -1,0 +1,92 @@
+{
+    "Logistic Regression": {
+        "cross_validation": {
+            "accuracy": 0.8305272108843538,
+            "precision": 0.845284406668846,
+            "recall": 0.773913043478261,
+            "f1": 0.8048208859716184,
+            "roc_auc": 0.894233302928955
+        },
+        "test_metrics": {
+            "accuracy": 0.8688524590163934,
+            "precision": 0.8125,
+            "recall": 0.9285714285714286,
+            "specificity": 0.8181818181818182,
+            "f1_score": 0.8666666666666667,
+            "roc_auc": 0.9523809523809524,
+            "confusion_matrix": [
+                [
+                    27,
+                    6
+                ],
+                [
+                    2,
+                    26
+                ]
+            ]
+        }
+    },
+    "Random Forest": {
+        "cross_validation": {
+            "accuracy": 0.801530612244898,
+            "precision": 0.7910831426392066,
+            "recall": 0.773913043478261,
+            "f1": 0.7795298692117356,
+            "roc_auc": 0.8799466234248843
+        },
+        "test_metrics": {
+            "accuracy": 0.8852459016393442,
+            "precision": 0.8181818181818182,
+            "recall": 0.9642857142857143,
+            "specificity": 0.8181818181818182,
+            "f1_score": 0.8852459016393442,
+            "roc_auc": 0.9561688311688312,
+            "confusion_matrix": [
+                [
+                    27,
+                    6
+                ],
+                [
+                    1,
+                    27
+                ]
+            ]
+        }
+    },
+    "Hybrid MI + RFE + Ensemble": {
+        "cross_validation": {
+            "accuracy": 0.8098639455782314,
+            "precision": 0.8346589940323955,
+            "recall": 0.7375494071146245,
+            "f1": 0.7778812415654521,
+            "roc_auc": 0.8705122574687791
+        },
+        "test_metrics": {
+            "accuracy": 0.8852459016393442,
+            "precision": 0.8620689655172413,
+            "recall": 0.8928571428571429,
+            "specificity": 0.8787878787878788,
+            "f1_score": 0.8771929824561403,
+            "roc_auc": 0.949134199134199,
+            "confusion_matrix": [
+                [
+                    29,
+                    4
+                ],
+                [
+                    3,
+                    25
+                ]
+            ]
+        },
+        "selected_features": [
+            "cp",
+            "trestbps",
+            "chol",
+            "thalach",
+            "oldpeak",
+            "ca",
+            "thal"
+        ]
+    }
+}

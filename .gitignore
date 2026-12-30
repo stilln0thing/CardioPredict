@@ -1,0 +1,24 @@
+# Dependencies & environments
+node_modules/
+.venv/
+venv/
+env/
+
+# Build output
+dist/
+dist-ssr/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment / local files
+.env
+.env.*
+*.local
+.DS_Store
+
+# Logs
+*.log
+npm-debug.log*
