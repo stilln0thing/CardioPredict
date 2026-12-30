@@ -1272,7 +1272,9 @@ function App() {
                     <p>
                       {result
                         ? "Model output for this patient."
-                        : "Awaiting patient data."}
+                        : loading
+                          ? "Running analysis…"
+                          : "Awaiting patient data."}
                     </p>
                   </div>
                   {result && (
